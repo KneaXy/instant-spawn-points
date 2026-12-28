@@ -6,7 +6,7 @@
 
 When a new player joins, or when someone dies without a bed, Minecraft looks for a random safe spot and generates the terrain around it while the player waits. With a large spawn radius or heavy world generation mods, this can take several seconds.
 
-This mod does the work in advance. It keeps **two safe spawn points** ready, with the terrain around them already generated. When one is used, the next one is prepared in the background.
+This mod does the work in advance. It keeps **safe spawn points** ready, with the terrain around them already generated. When one is used, the next one is prepared in the background. The number of points **adapts to the players online and to your processor**.
 
 ## Features
 - Almost instant spawn search for new players and for respawns without a bed
@@ -28,17 +28,27 @@ In our tests on a heavily modded pack with a 2,500-block radius, the spawn searc
 - It does nothing in single player.
 
 ## Settings
-Optional Java arguments, placed before `-jar`:
+Server operators can type `/spawnpoints` in game. It shows a chart with the number of points kept for each number of players and threads, and buttons to change the rule. Changes are used right away.
 
-| Argument | Default | Effect |
+<img src="chart.png" alt="Chart shown by the /spawnpoints command" width="600">
+
+By default, the mod keeps 1 point, plus 1 more for every 10 players online **and** 3 processor threads, up to 5:
+
+| Players online | Threads | Points |
 |---|---|---|
-| `-Dkneaxyapparition.points=2` | 2 | Number of points kept ready |
-| `-Dkneaxyapparition.rayon=8` | 8 | Radius prepared around each point, in chunks |
-| `-Dkneaxyapparition.actif=false` | true | Turns the mod off |
+| 3 | 1 | 1 |
+| 7 | 2 | 1 |
+| 10 | 3 | 2 |
+| 20 | 6 | 3 |
+
+You can also edit `config/instant-spawn-points.toml`. No restart is needed.
+
+The Java arguments from version 1.1.0 still work and replace the matching setting: `-Dkneaxyapparition.points=2`, `-Dkneaxyapparition.rayon=8` and `-Dkneaxyapparition.actif=false`.
 
 ## Good to know
 - Each point keeps 17 x 17 chunks loaded without ticking them, so the server uses a bit more memory.
-- If many players die within a few seconds, points can run out and the vanilla search takes over.
+- If many players die within a few seconds, points can run out and the vanilla search takes over. Before a big opening, raise "points at least".
+- When players leave, extra points are kept for 5 minutes, then unloaded. Their location is remembered for later.
 - It is not used in Adventure mode or in worlds without a sky.
 
 ## Building

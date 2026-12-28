@@ -4,9 +4,10 @@ param([string]$Libraries = "$env:USERPROFILE\curseforge\minecraft\Install\librar
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 
-$name = 'Instant-Spawn-Points-1.1.0-forge-1.16.5.jar'
+$name = 'Instant-Spawn-Points-1.2.0-forge-1.16.5.jar'
 $forge = 'net\minecraftforge\forge\1.16.5-36.2.42\forge-1.16.5-36.2.42'
 $paths = @(
+    "$forge.jar"
     "$forge-client.jar"
     "$forge-universal.jar"
     'net\minecraft\client\1.16.5-20210115.111550\client-1.16.5-20210115.111550-srg.jar'

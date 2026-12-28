@@ -10,6 +10,7 @@ import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Random;
+import net.minecraft.command.Commands;
 import net.minecraft.entity.player.ServerPlayerEntity;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.util.math.AxisAlignedBB;
@@ -23,6 +24,7 @@ import net.minecraft.world.server.TicketType;
 import net.minecraft.world.storage.FolderName;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.common.util.FakePlayer;
+import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.ExtensionPoint;
@@ -46,12 +48,9 @@ import org.apache.logging.log4j.Logger;
 public final class Apparition {
     static final Logger LOG = LogManager.getLogger("Instant Spawn Points");
 
-    // Settings, given as Java arguments.
     static final boolean ON = Boolean.parseBoolean(System.getProperty("kneaxyapparition.actif", "true"));
-    /** Number of points kept ready. */
-    static final int COUNT = Integer.getInteger("kneaxyapparition.points", 2);
-    /** Radius prepared around each point, in chunks. */
-    static final int RADIUS = Integer.getInteger("kneaxyapparition.rayon", 8);
+    /** Ticks before an extra point is released, so points are not lost when a player leaves for a moment. */
+    static final int KEEP_EXTRA = 6000;
 
     /** One key per spot, so releasing a spot never unloads chunks shared with another one. */
     static final TicketType<Spot> TICKET =
@@ -76,8 +75,9 @@ public final class Apparition {
 
         Spot(ChunkPos center) {
             this.c = center;
-            for (int x = -RADIUS; x <= RADIUS; x++) {
-                for (int z = -RADIUS; z <= RADIUS; z++) {
+            int radius = Settings.radius();
+            for (int x = -radius; x <= radius; x++) {
+                for (int z = -radius; z <= radius; z++) {
                     todo.add(new ChunkPos(center.field_77276_a + x, center.field_77275_b + z));
                 }
             }
@@ -100,6 +100,11 @@ public final class Apparition {
     static ServerWorld world;
     static final List<Spot> spots = new ArrayList<>();
     static final List<Old> old = new ArrayList<>();
+    /** Center chunks of points generated earlier but not kept loaded now. They are used first when points are needed. */
+    static final List<ChunkPos> parked = new ArrayList<>();
+    /** Ticks since there are more points than needed. */
+    static int extra;
+    static int checks;
     static final Random RND = new Random();
     static int fails;
     /** Ticks to wait before trying again. */
@@ -117,6 +122,17 @@ public final class Apparition {
         return server.func_240776_a_(FolderName.field_237253_i_).resolve("data").resolve("kneaxy_apparition.txt");
     }
 
+    /** Number of points kept ready for the players online now. */
+    static int wanted() {
+        return Settings.points(world.func_73046_m().func_71233_x(), Settings.threads());
+    }
+
+    static int readyCount() {
+        int count = 0;
+        for (Spot spot : spots) if (spot.ready) count++;
+        return count;
+    }
+
     /** Saves the center chunk of each valid spot, so they can be reused after a restart. */
     static void save() {
         if (world == null) return;
@@ -124,6 +140,7 @@ public final class Apparition {
         for (Spot spot : spots) {
             if (spot.pos != null) lines.add(spot.c.field_77276_a + " " + spot.c.field_77275_b);
         }
+        for (ChunkPos chunk : parked) lines.add(chunk.field_77276_a + " " + chunk.field_77275_b);
         try {
             // Write to a temporary file first, so a crash cannot leave a half-written list.
             Path file = file(world.func_73046_m());
@@ -137,20 +154,27 @@ public final class Apparition {
     }
 
     @SubscribeEvent
+    public void commands(RegisterCommandsEvent event) {
+        if (ON && event.getEnvironment() == Commands.EnvironmentType.DEDICATED) Panel.register(event.getDispatcher());
+    }
+
+    @SubscribeEvent
     public void started(FMLServerStartedEvent event) {
         MinecraftServer server = event.getServer();
         spots.clear();
         old.clear();
-        fails = pause = 0;
+        parked.clear();
+        fails = pause = extra = 0;
         world = null;
         if (!server.func_71262_S()) return; // dedicated servers only
         world = server.func_71218_a(World.field_234918_g_);
+        Settings.start();
         if (ON && world != null && Files.exists(file(server))) {
             try {
                 for (String line : Files.readAllLines(file(server))) {
                     String[] parts = line.trim().split(" ");
-                    if (parts.length == 2 && spots.size() < COUNT) {
-                        spots.add(new Spot(new ChunkPos(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]))));
+                    if (parts.length == 2) {
+                        parked.add(new ChunkPos(Integer.parseInt(parts[0]), Integer.parseInt(parts[1])));
                     }
                 }
             } catch (IOException | NumberFormatException error) {
@@ -158,8 +182,8 @@ public final class Apparition {
             }
         }
         LOG.info(
-            "[Instant Spawn Points] Ready: enabled={} points={} radius={} restored={}",
-            ON, COUNT, RADIUS, spots.size());
+            "[Instant Spawn Points] Ready: enabled={} points={} threads={} radius={} restored={}",
+            ON, world == null ? 0 : wanted(), Settings.threads(), Settings.radius(), parked.size());
     }
 
     @SubscribeEvent
@@ -168,6 +192,20 @@ public final class Apparition {
         world = null;
         spots.clear();
         old.clear();
+        parked.clear();
+    }
+
+    /** Stops keeping one spot loaded, but remembers where it is. */
+    static void park() {
+        Spot spot = spots.get(spots.size() - 1);
+        for (Spot candidate : spots) {
+            if (!candidate.ready) spot = candidate;
+        }
+        release(spot);
+        spots.remove(spot);
+        if (spot.pos != null) parked.add(spot.c);
+        save();
+        LOG.info("[Instant Spawn Points] Fewer points needed, keeping {}", spots.size());
     }
 
     /** The vanilla random search is only used in worlds with a sky, and not in Adventure mode. */
@@ -252,6 +290,14 @@ public final class Apparition {
                 iterator.remove();
             }
         }
+        if (++checks % 100 == 0) Settings.reload();
+        int wanted = wanted();
+        if (spots.size() <= wanted) {
+            extra = 0;
+        } else if (++extra >= KEEP_EXTRA) {
+            extra = 0;
+            while (spots.size() > wanted) park();
+        }
         if (pause > 0) {
             pause--;
             return;
@@ -260,20 +306,20 @@ public final class Apparition {
         // Continue the first unfinished spot, or start a new one.
         Spot spot = null;
         for (Spot candidate : spots) {
-            if (!candidate.ready) {
+            if (!candidate.ready && readyCount() < wanted) {
                 spot = candidate;
                 break;
             }
         }
         if (spot == null) {
-            if (spots.size() >= COUNT) return;
-            ChunkPos center = pick();
+            if (spots.size() >= wanted) return;
+            ChunkPos center = parked.isEmpty() ? pick() : parked.remove(0);
             if (center == null) {
                 pause = 1200;
                 return;
             }
             // Keep spots apart, but less so when the spawn radius is small.
-            int gap = Math.min(2 * RADIUS + 1, Math.max(1, world.func_73046_m().func_184108_a(world) / 32));
+            int gap = Math.min(2 * Settings.radius() + 1, Math.max(1, world.func_73046_m().func_184108_a(world) / 32));
             for (Spot other : spots) {
                 if (Math.max(
                         Math.abs(other.c.field_77276_a - center.field_77276_a),
