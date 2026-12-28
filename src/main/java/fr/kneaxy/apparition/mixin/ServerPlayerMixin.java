@@ -11,7 +11,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 /**
  * Replaces the vanilla spawn search when a point is available.
  *
- * <p>Not injected at HEAD on purpose: BedFast cancels the method there when the player has a bed, and must always go
+ * <p>Not injected at HEAD on purpose: FastBed cancels the method there when the player has a bed, and must always go
  * first.
  */
 @Mixin(value = ServerPlayerEntity.class, remap = false)
