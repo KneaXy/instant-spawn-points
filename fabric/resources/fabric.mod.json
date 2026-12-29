@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "kneaxyapparition",
+  "version": "${version}",
+  "name": "Instant Spawn Points",
+  "description": "Keeps safe spawn points ready in advance, so new players and respawns without a bed do not wait for terrain.",
+  "authors": ["KneaXy"],
+  "license": "LicenseRef-KneaXy-Mod-License-1.0",
+  "environment": "*",
+  "mixins": ["kneaxyapparition.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.14.11",
+    "minecraft": "${minecraft}",
+    "java": ">=${java}"
+  }
+}

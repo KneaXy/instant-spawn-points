@@ -20,10 +20,12 @@ This mod does the work in advance. It keeps **safe spawn points** ready, with th
 ## When is it useful?
 The larger your `spawnRadius` and the heavier your world generation, the bigger the difference. With the default radius of 10 blocks, the gain is small.
 
-In our tests on a heavily modded pack with a 2,500-block radius, the spawn search went from 3.3-7.8 seconds to 0.1 second or less. This only covers the spawn search, not the full login time. Results depend on your hardware and mods.
+In our tests with Minecraft 1.20.1, a 1,000-block radius and no other content mods, the server usually froze for 1 to 10 seconds when a player appeared. With this mod, it froze for less than 0.8 second.
+
+In our tests with Minecraft 1.16.5 on a heavily modded pack with a 2,500-block radius, the spawn search went from 3.3-7.8 seconds to 0.1 second or less. This only covers the spawn search, not the full login time. Results depend on your hardware and mods.
 
 ## Installation
-- Minecraft **1.16.5** with Forge **36.2.42**
+- Minecraft **1.20.1** with **Forge 47** or **Fabric** (Fabric API is not needed), or Minecraft **1.16.5** with Forge **36.2.42**. Each one has its own file.
 - Put the file in the `mods` folder of your **dedicated server**. Players do not need it.
 - It does nothing in single player.
 
@@ -53,19 +55,23 @@ The Java arguments from version 1.1.0 still work and replace the matching settin
 
 ## Building
 
-The project does not use Gradle. On Windows, with PowerShell 7, a JDK (9 to 25) and Forge 1.16.5-36.2.42 already installed and started once:
+This branch contains the Minecraft 1.20.1 version. The 1.16.5 version is in the `main` branch.
+
+The project does not use Gradle. On Windows, you need PowerShell 7, a JDK (21 to 25), and Minecraft 1.20.1 installed and started once with both Forge 47.4.10 and Fabric:
 
 ```powershell
 ./build.ps1
 ```
 
-If your game is not in the default CurseForge folder, add `-Libraries "path\to\libraries"`. The file is created in `build`.
+If your game is not in the default CurseForge folder, add `-Install "path\to\Install"`. The files are created in `build`.
 
-The code uses SRG names such as `func_75069_d`, because it is compiled directly against the installed game.
+- `common`: the mod itself, used by both files
+- `forge` and `fabric`: what each mod loader needs
 
+The code uses Mojang's official names. The script translates them for each mod loader with `tools/Remap.java`.
 ## Reporting a bug
 
-Open an issue with your Forge version, your mod list and the `logs/latest.log` file. Remove any private information from the log first.
+Open an issue with your mod loader version, your mod list and the `logs/latest.log` file. Remove any private information from the log first.
 
 ## License
 

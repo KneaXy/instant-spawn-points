@@ -1,0 +1,15 @@
+modLoader="javafml"
+loaderVersion="[${forge},)"
+license="KneaXy Mod License 1.0 (LICENSE_kneaxyapparition.txt)"
+[[mods]]
+modId="kneaxyapparition"
+version="${version}"
+displayName="Instant Spawn Points"
+authors="KneaXy"
+description="Keeps safe spawn points ready in advance, so new players and respawns without a bed do not wait for terrain."
+[[dependencies.kneaxyapparition]]
+modId="minecraft"
+mandatory=true
+versionRange="[${minecraft}]"
+ordering="NONE"
+side="BOTH"

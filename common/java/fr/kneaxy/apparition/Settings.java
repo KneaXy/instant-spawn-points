@@ -10,13 +10,11 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import net.minecraftforge.fml.loading.FMLPaths;
 
 /**
  * Config file, and the rule that decides how many spawn points are kept ready.
  *
- * <p>The file is read here instead of using Forge's config system: in 1.16.5, Forge can silently stop noticing changes
- * made to config files while the game is running. Everything runs on the server thread.
+ * <p>The file is read here, so it works the same way with Forge and Fabric. Everything runs on the server thread.
  */
 final class Settings {
     /** A whole number that can be changed in the file or with the command. */
@@ -78,6 +76,8 @@ final class Settings {
     /** Date of the file when it was last read or written, or null if there is no file. */
     private static FileTime read;
 
+    private static Path directory;
+
     private Settings() {}
 
     private static Entry add(String name, int initial, int min, int max, String label, String comment) {
@@ -87,11 +87,12 @@ final class Settings {
     }
 
     private static Path file() {
-        return FMLPaths.CONFIGDIR.get().resolve("instant-spawn-points.toml");
+        return directory.resolve("instant-spawn-points.toml");
     }
 
     /** Called when the server starts. */
-    static void start() {
+    static void start(Path config) {
+        directory = config;
         read = null;
         for (Entry entry : ENTRIES.values()) entry.value = entry.initial;
         if (Files.exists(file())) reload();
