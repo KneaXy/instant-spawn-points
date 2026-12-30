@@ -23,6 +23,9 @@ The larger your `spawnRadius` and the heavier your world generation, the bigger 
 In our tests on a heavily modded pack with a 2,500-block radius, the spawn search went from 3.3-7.8 seconds to 0.1 second or less. This only covers the spawn search, not the full login time. Results depend on your hardware and mods.
 
 ## Installation
+
+This branch is for Minecraft 1.16.5. For 1.20.1, see the [`1.20.1` branch](https://github.com/KneaXy/instant-spawn-points/tree/1.20.1).
+
 - Minecraft **1.16.5** with Forge **36.2.42**
 - Put the file in the `mods` folder of your **dedicated server**. Players do not need it.
 - It does nothing in single player.
@@ -43,7 +46,7 @@ By default, the mod keeps 1 point, plus 1 more for every 10 players online **and
 
 You can also edit `config/instant-spawn-points.toml`. No restart is needed.
 
-The Java arguments from version 1.1.0 still work and replace the matching setting: `-Dkneaxyapparition.points=2`, `-Dkneaxyapparition.rayon=8` and `-Dkneaxyapparition.actif=false`.
+The Java arguments from version 1.1.0 still work and replace the matching setting: `-Dkneaxyapparition.points=2`, `-Dkneaxyapparition.rayon=8` and `-Dkneaxyapparition.actif=false`. Points go from 0 to 20 and the radius from 0 to 16.
 
 ## Good to know
 - Each point keeps 17 x 17 chunks loaded without ticking them, so the server uses a bit more memory.

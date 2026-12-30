@@ -34,6 +34,7 @@ final class Panel {
                 .then(Commands.func_197056_a("value", IntegerArgumentType.integer(entry.min, entry.max))
                     .executes(context -> {
                         Settings.reload(); // keep changes just made in the file
+                        if (Settings.unreadable) return unreadable(context.getSource());
                         entry.value = IntegerArgumentType.getInteger(context, "value");
                         Settings.save();
                         return show(context.getSource());
@@ -44,10 +45,15 @@ final class Panel {
             .executes(context -> show(context.getSource()))
             .then(set)
             .then(Commands.func_197057_a("reset").executes(context -> {
-                for (Settings.Entry entry : Settings.ENTRIES.values()) entry.value = entry.initial;
-                Settings.save();
+                Settings.reset();
                 return show(context.getSource());
             })));
+    }
+
+    /** Saving now would replace the settings that could not be read. */
+    private static int unreadable(CommandSource source) {
+        source.func_197021_a(text("The config file cannot be read, so nothing was changed. See the server log.", TextFormatting.RED));
+        return 0;
     }
 
     private static int show(CommandSource source) {
@@ -71,6 +77,9 @@ final class Panel {
             return lines;
         }
 
+        if (Settings.contradictory()) {
+            lines.add(text("minPoints is above maxPoints: maxPoints is used.", TextFormatting.YELLOW));
+        }
         int column = nearest(PLAYERS, players);
         int row = nearest(THREADS, threads);
         IFormattableTextComponent header = text("", TextFormatting.WHITE);
