@@ -20,7 +20,6 @@ public abstract class PlayerListMixin {
 
     @Inject(method = "respawn", at = @At("RETURN"))
     private void kneaxy$respawned(ServerPlayer old, boolean keepEverything, CallbackInfoReturnable<ServerPlayer> info) {
-        // True only when coming back from the End, which is not a death.
-        if (!keepEverything) Apparition.arrived(info.getReturnValue());
+        Apparition.arrived(info.getReturnValue());
     }
 }

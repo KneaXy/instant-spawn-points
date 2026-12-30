@@ -2,14 +2,20 @@ package fr.kneaxy.apparition;
 
 import fr.kneaxy.apparition.mixin.SpawnAccess;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Random;
+import java.util.Set;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.server.MinecraftServer;
@@ -37,6 +43,8 @@ public final class Apparition {
     /** Ticks before an extra point is released, so points are not lost when a player leaves for a moment. */
     static final int KEEP_EXTRA = 6000;
 
+    /** Ticks without a single new chunk before a point is given up: 10 minutes, to be patient with slow modpacks. */
+    static final int STUCK = 12000;
     /** One key per spot, so releasing a spot never unloads chunks shared with another one. */
     static final TicketType<Spot> TICKET =
         TicketType.create("kneaxy_apparition", Comparator.comparingInt(spot -> spot.id));
@@ -47,6 +55,9 @@ public final class Apparition {
         final int id = ids++;
         /** Center chunk. */
         final ChunkPos c;
+        /** Column to try first, inside the center chunk. */
+        final int x;
+        final int z;
         /** Chunks not requested yet, closest first. */
         final List<ChunkPos> todo = new ArrayList<>();
         /** Chunks requested but not loaded yet. */
@@ -56,10 +67,17 @@ public final class Apparition {
         /** Exact position, or null while the center chunk is being checked. */
         BlockPos pos;
         boolean ready;
+        /** Comes from the saved points and is not checked again yet. Until then it must stay in the saved list. */
+        boolean saved;
+        /** Ticks since the last chunk was loaded. */
+        int idle;
         final long t = System.nanoTime();
 
-        Spot(ChunkPos center) {
+        Spot(BlockPos column) {
+            ChunkPos center = new ChunkPos(column);
             this.c = center;
+            this.x = column.getX();
+            this.z = column.getZ();
             int radius = Settings.radius();
             for (int x = -radius; x <= radius; x++) {
                 for (int z = -radius; z <= radius; z++) {
@@ -87,11 +105,22 @@ public final class Apparition {
     static final List<Old> old = new ArrayList<>();
     /** Center chunks of points generated earlier but not kept loaded now. They are used first when points are needed. */
     static final List<ChunkPos> parked = new ArrayList<>();
+    /** The saved points exist but could not be read, for example because another program is using the file. */
+    static boolean unread;
+    /** The last save failed, so it must be done again. */
+    static boolean unsaved;
+    /** Points used during that time. They must not come back when the file can be read again. */
+    static final Set<ChunkPos> used = new HashSet<>();
     /** Ticks since there are more points than needed. */
     static int extra;
     static int checks;
     static final Random RND = new Random();
     static int fails;
+    /** Series of failed tries in a row, to wait longer each time. */
+    static int series;
+    /** World spawn and spawn radius at the last check. */
+    static BlockPos knownSpawn;
+    static int knownRadius;
     /** Ticks to wait before trying again. */
     static int pause;
 
@@ -115,12 +144,43 @@ public final class Apparition {
         return count;
     }
 
-    /** Saves the center chunk of each valid spot, so they can be reused after a restart. */
+    /** Reads the saved points. Until this works, the file is left unchanged, so the points in it cannot be lost. */
+    static void read() {
+        try {
+            // With this charset, a damaged line is skipped and the others are still read.
+            for (String line : Files.readAllLines(file(world.getServer()), StandardCharsets.ISO_8859_1)) {
+                String[] parts = line.trim().split(" ");
+                if (line.trim().matches("-?\\d{1,8} -?\\d{1,8}")) {
+                    ChunkPos chunk = new ChunkPos(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]));
+                    if (used.contains(chunk)) continue; // a new spot there is saved only after its own check
+                    boolean known = parked.contains(chunk);
+                    for (Spot spot : spots) {
+                        if (!spot.c.equals(chunk)) continue;
+                        known = true;
+                        spot.saved = true;
+                    }
+                    if (!known) parked.add(chunk);
+                }
+            }
+            if (unread) LOG.info("[Instant Spawn Points] The saved spawn points can be read again");
+            unread = false;
+            used.clear();
+        } catch (NoSuchFileException error) {
+            unread = false; // nothing saved yet
+        } catch (IOException error) {
+            if (!unread) LOG.error("[Instant Spawn Points] Could not read spawn points, trying again later", error);
+            unread = true;
+        }
+    }
+
+    /** Saves the center chunk of each valid or restored spot, so they can be reused after a restart. */
     static void save() {
         if (world == null) return;
+        if (unread) read();
+        if (unread) return;
         List<String> lines = new ArrayList<>();
         for (Spot spot : spots) {
-            if (spot.pos != null) lines.add(spot.c.x + " " + spot.c.z);
+            if (spot.pos != null || spot.saved) lines.add(spot.c.x + " " + spot.c.z);
         }
         for (ChunkPos chunk : parked) lines.add(chunk.x + " " + chunk.z);
         try {
@@ -129,14 +189,23 @@ public final class Apparition {
             Files.createDirectories(file.getParent());
             Path temporary = file.resolveSibling("kneaxy_apparition.tmp");
             Files.write(temporary, lines);
-            try {
-                Files.move(temporary, file, StandardCopyOption.ATOMIC_MOVE);
-            } catch (IOException error) {
-                // Not supported here, or another program is reading the file.
-                Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
-            }
+            replace(temporary, file);
+            unsaved = false;
         } catch (IOException error) {
-            LOG.error("[Instant Spawn Points] Could not save spawn points", error);
+            if (!unsaved) LOG.error("[Instant Spawn Points] Could not save spawn points, trying again later", error);
+            unsaved = true;
+        }
+    }
+
+    /**
+     * Replaces a file in one step. If another program is using it, this fails and the old file is left as it was: a
+     * replacement in two steps could erase the old file first, then fail.
+     */
+    static void replace(Path temporary, Path file) throws IOException {
+        try {
+            Files.move(temporary, file, StandardCopyOption.ATOMIC_MOVE);
+        } catch (AtomicMoveNotSupportedException error) {
+            Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
         }
     }
 
@@ -145,23 +214,14 @@ public final class Apparition {
         spots.clear();
         old.clear();
         parked.clear();
-        fails = pause = extra = 0;
+        fails = series = pause = extra = 0;
         world = null;
         if (!server.isDedicatedServer()) return; // dedicated servers only
         world = server.getLevel(ServerLevel.OVERWORLD);
         Settings.start(server.getServerDirectory().toPath().resolve("config"));
-        if (ON && world != null && Files.exists(file(server))) {
-            try {
-                for (String line : Files.readAllLines(file(server))) {
-                    String[] parts = line.trim().split(" ");
-                    if (parts.length == 2) {
-                        parked.add(new ChunkPos(Integer.parseInt(parts[0]), Integer.parseInt(parts[1])));
-                    }
-                }
-            } catch (IOException | NumberFormatException error) {
-                LOG.error("[Instant Spawn Points] Could not read spawn points", error);
-            }
-        }
+        unread = unsaved = false;
+        used.clear();
+        if (ON && world != null) read();
         LOG.info(
             "[Instant Spawn Points] Ready: enabled={} points={} threads={} radius={} restored={}",
             ON, world == null ? 0 : wanted(), Settings.threads(), Settings.radius(), parked.size());
@@ -185,7 +245,7 @@ public final class Apparition {
         }
         release(spot);
         spots.remove(spot);
-        if (spot.pos != null) parked.add(spot.c);
+        if (spot.pos != null || spot.saved) parked.add(spot.c);
         save();
         LOG.info("[Instant Spawn Points] Fewer points needed, keeping {}", spots.size());
     }
@@ -196,47 +256,133 @@ public final class Apparition {
             && level.getServer().getWorldData().getGameType() != GameType.ADVENTURE;
     }
 
-    /** Picks a random chunk inside the spawn radius and the world border, avoiding oceans and rivers. */
-    static ChunkPos pick() {
+    /** The spawn radius, limited by the world border like in the vanilla search. */
+    static int spawnRadius() {
         BlockPos origin = world.getSharedSpawnPos();
-        int radius = Math.max(0, world.getServer().getSpawnRadius(world));
+        double border = world.getWorldBorder().getDistanceToBorder(origin.getX(), origin.getZ());
+        return (int) Math.max(0, Math.min(world.getServer().getSpawnRadius(world), Math.floor(border)));
+    }
+
+    /** True if a player can appear in this column with the current world spawn, spawn radius and world border. */
+    static boolean allowed(int x, int z) {
+        BlockPos origin = world.getSharedSpawnPos();
+        int radius = spawnRadius();
+        // One block of margin, so the player never touches the border.
+        return Math.abs(x - origin.getX()) <= radius && Math.abs(z - origin.getZ()) <= radius
+            && world.getWorldBorder().isWithinBounds(new BlockPos(x - 1, 64, z - 1))
+            && world.getWorldBorder().isWithinBounds(new BlockPos(x + 1, 64, z + 1));
+    }
+
+    /** The allowed column of a chunk that is closest to its center, or null if there is none. */
+    static BlockPos column(ChunkPos chunk) {
+        BlockPos best = null;
+        for (int x = 0; x < 16; x++) {
+            for (int z = 0; z < 16; z++) {
+                BlockPos pos = new BlockPos(chunk.getMinBlockX() + x, 64, chunk.getMinBlockZ() + z);
+                if (allowed(pos.getX(), pos.getZ())
+                    && (best == null || toCenter(chunk, pos) < toCenter(chunk, best))) best = pos;
+            }
+        }
+        return best;
+    }
+
+    private static int toCenter(ChunkPos chunk, BlockPos pos) {
+        return Math.abs(pos.getX() - chunk.getMinBlockX() - 8) + Math.abs(pos.getZ() - chunk.getMinBlockZ() - 8);
+    }
+
+    /**
+     * The next point generated earlier that is still allowed, or null if there is none. A point too close to a current one
+     * stays in the list, for later.
+     */
+    static BlockPos unpark() {
+        for (ChunkPos chunk : new ArrayList<>(parked)) {
+            if (close(chunk)) continue;
+            parked.remove(chunk);
+            BlockPos pos = column(chunk);
+            if (pos != null) return pos;
+        }
+        return null;
+    }
+
+    /** Keeps spots apart, but less so when the spawn radius is small. */
+    static boolean close(ChunkPos center) {
+        int gap = Math.min(2 * Settings.radius() + 1, Math.max(1, spawnRadius() / 32));
+        for (Spot other : spots) {
+            if (Math.max(Math.abs(other.c.x - center.x), Math.abs(other.c.z - center.z)) < gap) return true;
+        }
+        return false;
+    }
+
+    /** Forgets the points that are not allowed any more, after a change of world spawn, radius or border. */
+    static void check() {
+        BlockPos spawn = world.getSharedSpawnPos();
+        int radius = world.getServer().getSpawnRadius(world);
+        if (!spawn.equals(knownSpawn) || radius != knownRadius) {
+            // The reason of the failed tries may be gone: do not finish a long pause.
+            knownSpawn = spawn;
+            knownRadius = radius;
+            fails = series = pause = 0;
+        }
+        boolean changed = false;
+        for (Spot spot : new ArrayList<>(spots)) {
+            if (spot.pos == null || allowed(spot.pos.getX(), spot.pos.getZ())) continue;
+            release(spot);
+            spots.remove(spot);
+            changed = true;
+        }
+        if (changed) save();
+    }
+
+    /** Picks a random column inside the spawn radius and the world border, avoiding oceans and rivers. */
+    static BlockPos pick() {
+        BlockPos origin = world.getSharedSpawnPos();
+        int radius = spawnRadius();
         for (int i = 0; i < 64; i++) {
             int x = origin.getX() + RND.nextInt(2 * radius + 1) - radius;
             int z = origin.getZ() + RND.nextInt(2 * radius + 1) - radius;
-            if (!world.getWorldBorder().isWithinBounds(new BlockPos(x, 64, z))) continue;
+            if (!allowed(x, z)) continue;
             // Asks the biome provider directly, so no chunk is generated here.
             Holder<Biome> biome = world.getChunkSource().getGenerator().getBiomeSource().getNoiseBiome(
                 ((x >> 4) << 2) + 2, 16, ((z >> 4) << 2) + 2, world.getChunkSource().randomState().sampler());
             if (!biome.is(BiomeTags.IS_OCEAN) && !biome.is(BiomeTags.IS_RIVER)) {
-                return new ChunkPos(x >> 4, z >> 4);
+                return new BlockPos(x, 64, z);
             }
         }
         return null;
     }
 
-    /** True if a player fits here: nothing in the way, no fluid, and a solid block below. */
+    /** True if a player fits here: nothing in the way, no fluid, nothing harmful, and a solid block below. */
     static boolean free(ServerLevel level, BlockPos pos) {
         double x = pos.getX() + .5;
         double y = pos.getY();
         double z = pos.getZ() + .5;
         return level.noCollision(new AABB(x - .3, y, z - .3, x + .3, y + 1.8, z + .3))
             && level.getFluidState(pos).isEmpty()
+            && level.getFluidState(pos.above()).isEmpty()
+            && !harmful(level, pos.below()) && !harmful(level, pos) && !harmful(level, pos.above())
             && level.getBlockState(pos.below()).blocksMotion();
     }
 
-    /** Looks for a safe position in a chunk, starting from its center. */
-    static BlockPos find(ServerLevel level, ChunkPos chunk) {
+    /** Fire, lava, magma, cactus and so on: the same rule as when the game chooses a place next to a bed. */
+    private static boolean harmful(ServerLevel level, BlockPos pos) {
+        return EntityType.PLAYER.isBlockDangerous(level.getBlockState(pos));
+    }
+
+    /** Looks for a safe position in the center chunk of a spot, starting from its chosen column. */
+    static BlockPos find(ServerLevel level, Spot spot) {
+        ChunkPos chunk = spot.c;
+        int sea = level.getChunkSource().getGenerator().getSeaLevel();
         List<int[]> columns = new ArrayList<>();
         for (int x = 0; x < 16; x++) {
             for (int z = 0; z < 16; z++) {
-                columns.add(new int[] {x, z});
+                int[] column = {chunk.getMinBlockX() + x, chunk.getMinBlockZ() + z};
+                if (allowed(column[0], column[1])) columns.add(column);
             }
         }
-        columns.sort(Comparator.comparingInt(column -> Math.abs(column[0] - 8) + Math.abs(column[1] - 8)));
+        columns.sort(Comparator.comparingInt(column -> Math.abs(column[0] - spot.x) + Math.abs(column[1] - spot.z)));
         for (int[] column : columns) {
-            BlockPos pos = SpawnAccess.kneaxy$find(
-                level, chunk.getMinBlockX() + column[0], chunk.getMinBlockZ() + column[1]);
-            if (pos != null && pos.getY() >= level.getSeaLevel() - 1 && free(level, pos)) return pos.immutable();
+            BlockPos pos = SpawnAccess.kneaxy$find(level, column[0], column[1]);
+            if (pos != null && pos.getY() >= sea - 1 && free(level, pos)) return pos.immutable();
         }
         return null;
     }
@@ -263,10 +409,10 @@ public final class Apparition {
      * and tick events stop.
      */
     public static void tick(MinecraftServer server) {
-        // Also called while the world is being prepared: wait until the server is ready.
-        if (!ON || !server.isReady()) return;
+        // Also called while the world is being prepared and while the server closes: only work in between.
+        if (!ON || !server.isReady() || server.isStopped()) return;
         if (known != server) start(server);
-        if (world == null || !normal(world)) return;
+        if (world == null) return;
 
         for (Iterator<Old> iterator = old.iterator(); iterator.hasNext();) {
             Old used = iterator.next();
@@ -275,8 +421,13 @@ public final class Apparition {
                 iterator.remove();
             }
         }
-        if (++checks % 100 == 0) Settings.reload();
-        int wanted = wanted();
+        if (++checks % 100 == 0) {
+            Settings.reload();
+            check();
+            if (unsaved || unread) save();
+        }
+        // In Adventure mode points are not used: they are released like extra points, and come back with Survival.
+        int wanted = normal(world) ? wanted() : 0;
         if (spots.size() <= wanted) {
             extra = 0;
         } else if (++extra >= KEEP_EXTRA) {
@@ -298,25 +449,34 @@ public final class Apparition {
         }
         if (spot == null) {
             if (spots.size() >= wanted) return;
-            ChunkPos center = parked.isEmpty() ? pick() : parked.remove(0);
-            if (center == null) {
+            // Points generated earlier come first.
+            BlockPos column = unpark();
+            boolean saved = column != null;
+            if (!saved) column = pick();
+            if (column == null) {
                 pause = 1200;
                 return;
             }
-            // Keep spots apart, but less so when the spawn radius is small.
-            int gap = Math.min(2 * Settings.radius() + 1, Math.max(1, world.getServer().getSpawnRadius(world) / 32));
-            for (Spot other : spots) {
-                if (Math.max(
-                        Math.abs(other.c.x - center.x),
-                        Math.abs(other.c.z - center.z)) < gap) {
-                    pause = 20;
-                    return;
-                }
+            if (close(new ChunkPos(column))) {
+                pause = 20;
+                return;
             }
-            spots.add(spot = new Spot(center));
+            spots.add(spot = new Spot(column));
+            spot.saved = saved;
         }
 
-        spot.wait.removeIf(Apparition::loaded);
+        if (spot.wait.removeIf(Apparition::loaded) || spot.wait.isEmpty()) {
+            spot.idle = 0;
+        } else if (++spot.idle >= STUCK) {
+            // When the generation of a chunk fails, the game never loads it.
+            release(spot);
+            spots.remove(spot);
+            save();
+            LOG.warn(
+                "[Instant Spawn Points] Chunks near {} {} did not load for 10 minutes, trying another place",
+                spot.c.getMinBlockX(), spot.c.getMinBlockZ());
+            return;
+        }
         if (spot.pos == null) {
             // Check the center chunk alone first: if it is not suitable, almost nothing was generated.
             if (spot.held.isEmpty()) {
@@ -324,18 +484,19 @@ public final class Apparition {
                 return;
             }
             if (!spot.wait.isEmpty()) return;
-            spot.pos = find(world, spot.c);
+            spot.pos = find(world, spot);
             if (spot.pos == null) {
                 release(spot);
                 spots.remove(spot);
                 if (++fails >= 60) {
                     fails = 0;
-                    pause = 6000;
-                    LOG.warn("[Instant Spawn Points] No valid spot after 60 tries, pausing for 5 minutes");
+                    series = Math.min(series + 1, 12);
+                    pause = 6000 * series;
+                    LOG.warn("[Instant Spawn Points] No valid spot after 60 tries, pausing for {} minutes", 5 * series);
                 }
                 return;
             }
-            fails = 0;
+            fails = series = 0;
             save();
         }
 
@@ -370,8 +531,8 @@ public final class Apparition {
         for (int pass = 0; pass < 2; pass++) {
             for (Spot spot : new ArrayList<>(spots)) {
                 if (spot.pos == null || (pass == 0 && !spot.ready) || !loaded(spot.c)) continue;
-                if (!free(level, spot.pos)) {
-                    BlockPos other = find(level, spot.c);
+                if (!allowed(spot.pos.getX(), spot.pos.getZ()) || !free(level, spot.pos)) {
+                    BlockPos other = find(level, spot);
                     if (other == null) {
                         old.add(new Old(spot));
                         spots.remove(spot);
@@ -397,6 +558,7 @@ public final class Apparition {
                 && Math.abs(player.getY() - spot.pos.getY()) < 4) {
                 spots.remove(spot);
                 old.add(new Old(spot));
+                if (unread) used.add(spot.c);
                 save();
                 LOG.info("[Instant Spawn Points] Spawn point used, preparing the next one");
                 return;

@@ -4,7 +4,7 @@ param([string]$Install = "$env:USERPROFILE\curseforge\minecraft\Install", [strin
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 
-$version = '1.2.0'
+$version = '1.2.1'
 $games = @(
     @{ minecraft = '1.20.1'; id = '1.20.1-20230612.114412'; java = 17; loaders = @('forge', 'fabric'); forge = '1.20.1-47.4.10'; pack = 15 }
 )

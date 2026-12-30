@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -39,7 +38,7 @@ final class Settings {
     static final Map<String, Entry> ENTRIES = new LinkedHashMap<>();
 
     static final Entry MIN_POINTS = add("minPoints", 1, 1, 20, "points at least",
-        "Points kept ready even when nobody is online.");
+        "Points kept ready even when nobody is online, but never more than maxPoints.");
     static final Entry MAX_POINTS = add("maxPoints", 5, 1, 20, "points at most",
         "The number of points never goes above this. More points use more memory.");
     static final Entry PLAYERS_PER_POINT = add("playersPerPoint", 10, 1, 1000, "players for each extra point",
@@ -68,17 +67,41 @@ final class Settings {
             + "# For a fixed number, use the same value for minPoints and maxPoints.\n";
 
     // Java arguments from version 1.1.0. They still work, and win over the config file.
-    static final Integer FIXED_POINTS = Integer.getInteger("kneaxyapparition.points");
-    private static final Integer FIXED_RADIUS = Integer.getInteger("kneaxyapparition.rayon");
+    static final Integer FIXED_POINTS = argument("kneaxyapparition.points", 20);
+    private static final Integer FIXED_RADIUS = argument("kneaxyapparition.rayon", 16);
     /** Follows processor limits set for Java or for a container. Read once: it can be slow on Linux. */
     private static final int DETECTED_THREADS = Runtime.getRuntime().availableProcessors();
 
     /** Date of the file when it was last read or written, or null if there is no file. */
     private static FileTime read;
+    /** The file exists, but the last try to read it failed. */
+    static boolean unreadable;
+    /** The last change could not be written to the file, so it must be written again. */
+    private static boolean unsaved;
+    /** The reset asked by an operator is not written yet: the old file must be replaced, not read again. */
+    private static boolean resetting;
 
     private static Path directory;
 
     private Settings() {}
+
+    /** A Java argument, brought back between 0 and its highest value. Null if it is missing or not a number. */
+    private static Integer argument(String name, int max) {
+        Integer value = Integer.getInteger(name);
+        if (value == null) return null;
+        int used = Math.max(0, Math.min(value, max));
+        if (used != value) {
+            Apparition.LOG.warn(
+                "[Instant Spawn Points] Wrong Java argument -D{}={}: using {}. Use a whole number from 0 to {}",
+                name, value, used, max);
+        }
+        return used;
+    }
+
+    /** The highest number always wins, so a server never keeps more points than its owner allowed. */
+    static boolean contradictory() {
+        return MIN_POINTS.value > MAX_POINTS.value;
+    }
 
     private static Entry add(String name, int initial, int min, int max, String label, String comment) {
         Entry entry = new Entry(initial, min, max, label, comment);
@@ -90,25 +113,46 @@ final class Settings {
         return directory.resolve("instant-spawn-points.toml");
     }
 
+    /** False during the first moments of the server, when a console command can already arrive. */
+    static boolean started() {
+        return directory != null;
+    }
+
     /** Called when the server starts. */
     static void start(Path config) {
         directory = config;
         read = null;
+        unreadable = unsaved = resetting = false;
         for (Entry entry : ENTRIES.values()) entry.value = entry.initial;
-        if (Files.exists(file())) reload();
-        else save();
+        // Not exists(): with Java 8 on Windows, it is also false for a file that cannot be read.
+        if (Files.notExists(file())) save();
+        else reload();
     }
 
     /** Reads the file again if it has changed. Missing or wrong values are ignored, and the file is left alone. */
     static void reload() {
+        if (resetting) {
+            save();
+            return;
+        }
         try {
             Path file = file();
-            if (!Files.exists(file)) return;
+            if (Files.notExists(file)) {
+                unreadable = false;
+                if (unsaved) save();
+                return;
+            }
             FileTime date = Files.getLastModifiedTime(file);
-            if (date.equals(read)) return;
-            read = date;
+            if (date.equals(read)) {
+                unreadable = false;
+                if (unsaved) save();
+                return;
+            }
             // ISO_8859_1 accepts any byte, so an odd character in a comment is not an error.
-            for (String line : Files.readAllLines(file, StandardCharsets.ISO_8859_1)) {
+            List<String> lines = Files.readAllLines(file, StandardCharsets.ISO_8859_1);
+            read = date; // only after a successful read, to try again if the file was locked
+            unreadable = unsaved = false;
+            for (String line : lines) {
                 String[] parts = line.split("#", 2)[0].split("=", 2);
                 Entry entry = ENTRIES.get(parts[0].trim());
                 if (entry == null || parts.length < 2) continue;
@@ -122,9 +166,20 @@ final class Settings {
                         line.trim(), entry.min, entry.max);
                 }
             }
+            if (contradictory()) {
+                Apparition.LOG.warn("[Instant Spawn Points] minPoints is above maxPoints in the config file: maxPoints is used");
+            }
         } catch (IOException error) {
-            Apparition.LOG.error("[Instant Spawn Points] Could not read the config file", error);
+            if (!unreadable) Apparition.LOG.error("[Instant Spawn Points] Could not read the config file", error);
+            unreadable = true;
         }
+    }
+
+    /** Goes back to the default values. */
+    static void reset() {
+        for (Entry entry : ENTRIES.values()) entry.value = entry.initial;
+        resetting = true;
+        save();
     }
 
     static void save() {
@@ -142,10 +197,12 @@ final class Settings {
             Files.createDirectories(file.getParent());
             Path temporary = file.resolveSibling("instant-spawn-points.tmp");
             Files.write(temporary, String.join("\n", lines).getBytes(StandardCharsets.US_ASCII));
-            Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
+            Apparition.replace(temporary, file);
             read = Files.getLastModifiedTime(file);
+            unreadable = unsaved = resetting = false;
         } catch (IOException error) {
-            Apparition.LOG.error("[Instant Spawn Points] Could not save the config file", error);
+            if (!unsaved) Apparition.LOG.error("[Instant Spawn Points] Could not save the config file, trying again later", error);
+            unsaved = true;
         }
     }
 
@@ -160,6 +217,6 @@ final class Settings {
     static int points(int players, int threads) {
         if (FIXED_POINTS != null) return FIXED_POINTS;
         int extra = Math.min(players / PLAYERS_PER_POINT.value, threads / THREADS_PER_POINT.value);
-        return Math.min(Math.max(MIN_POINTS.value, MAX_POINTS.value), MIN_POINTS.value + extra);
+        return Math.min(MAX_POINTS.value, MIN_POINTS.value + extra);
     }
 }

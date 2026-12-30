@@ -9,6 +9,6 @@ public final class InstantSpawnPointsForge {
     public InstantSpawnPointsForge() {
         // Players can join without the mod.
         ModLoadingContext.get().registerExtensionPoint(IExtensionPoint.DisplayTest.class,
-            () -> new IExtensionPoint.DisplayTest(() -> "any", (version, server) -> true));
+            () -> new IExtensionPoint.DisplayTest(() -> IExtensionPoint.DisplayTest.IGNORESERVERONLY, (version, server) -> true));
     }
 }

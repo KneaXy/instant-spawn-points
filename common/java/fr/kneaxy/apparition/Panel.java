@@ -32,7 +32,9 @@ public final class Panel {
             set.then(Commands.literal(setting.getKey())
                 .then(Commands.argument("value", IntegerArgumentType.integer(entry.min, entry.max))
                     .executes(context -> {
+                        if (!Settings.started()) return notReady(context.getSource());
                         Settings.reload(); // keep changes just made in the file
+                        if (Settings.unreadable) return unreadable(context.getSource());
                         entry.value = IntegerArgumentType.getInteger(context, "value");
                         Settings.save();
                         return show(context.getSource());
@@ -43,10 +45,21 @@ public final class Panel {
             .executes(context -> show(context.getSource()))
             .then(set)
             .then(Commands.literal("reset").executes(context -> {
-                for (Settings.Entry entry : Settings.ENTRIES.values()) entry.value = entry.initial;
-                Settings.save();
+                if (!Settings.started()) return notReady(context.getSource());
+                Settings.reset();
                 return show(context.getSource());
             })));
+    }
+
+    private static int notReady(CommandSourceStack source) {
+        source.sendFailure(text("The server is still starting. Try again in a moment.", ChatFormatting.RED));
+        return 0;
+    }
+
+    /** Saving now would replace the settings that could not be read. */
+    private static int unreadable(CommandSourceStack source) {
+        source.sendFailure(text("The config file cannot be read, so nothing was changed. See the server log.", ChatFormatting.RED));
+        return 0;
     }
 
     private static int show(CommandSourceStack source) {
@@ -70,6 +83,9 @@ public final class Panel {
             return lines;
         }
 
+        if (Settings.contradictory()) {
+            lines.add(text("minPoints is above maxPoints: maxPoints is used.", ChatFormatting.YELLOW));
+        }
         int column = nearest(PLAYERS, players);
         int row = nearest(THREADS, threads);
         MutableComponent header = text("", ChatFormatting.WHITE);

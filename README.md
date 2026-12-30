@@ -45,7 +45,7 @@ By default, the mod keeps 1 point, plus 1 more for every 10 players online **and
 
 You can also edit `config/instant-spawn-points.toml`. No restart is needed.
 
-The Java arguments from version 1.1.0 still work and replace the matching setting: `-Dkneaxyapparition.points=2`, `-Dkneaxyapparition.rayon=8` and `-Dkneaxyapparition.actif=false`.
+The Java arguments from version 1.1.0 still work and replace the matching setting: `-Dkneaxyapparition.points=2`, `-Dkneaxyapparition.rayon=8` and `-Dkneaxyapparition.actif=false`. Points go from 0 to 20 and the radius from 0 to 16.
 
 ## Good to know
 - Each point keeps 17 x 17 chunks loaded without ticking them, so the server uses a bit more memory.
