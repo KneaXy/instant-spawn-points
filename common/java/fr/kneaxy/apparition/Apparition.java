@@ -551,18 +551,25 @@ public final class Apparition {
     /** Marks a point as used when a player really appears on it. */
     public static void arrived(ServerPlayer player) {
         if (world == null || player.serverLevel() != world) return;
+        // The closest one: with a small spawn radius, two points can be next to each other.
+        Spot reached = null;
+        double best = 2;
         for (Spot spot : spots) {
-            if (spot.pos != null
-                && Math.abs(player.getX() - spot.pos.getX() - .5) < 2
-                && Math.abs(player.getZ() - spot.pos.getZ() - .5) < 2
-                && Math.abs(player.getY() - spot.pos.getY()) < 4) {
-                spots.remove(spot);
-                old.add(new Old(spot));
-                if (unread) used.add(spot.c);
-                save();
-                LOG.info("[Instant Spawn Points] Spawn point used, preparing the next one");
-                return;
-            }
+            if (spot.pos == null) continue;
+            // The game moves a player up when something is in the way, so being higher is accepted.
+            if (player.getY() <= spot.pos.getY() - 4) continue;
+            double distance = Math.max(
+                Math.abs(player.getX() - spot.pos.getX() - .5),
+                Math.abs(player.getZ() - spot.pos.getZ() - .5));
+            if (distance >= best) continue;
+            best = distance;
+            reached = spot;
         }
+        if (reached == null) return;
+        spots.remove(reached);
+        old.add(new Old(reached));
+        if (unread) used.add(reached.c);
+        save();
+        LOG.info("[Instant Spawn Points] Spawn point used, preparing the next one");
     }
 }

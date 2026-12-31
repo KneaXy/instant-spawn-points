@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.2
+
+- Fixed two rare cases where the same spawn point could be given to several players: when two points were very close to each other, which needs a small spawn radius, and when the game moved the player up because something was in the way.
+
 ## 1.2.1
 
 - Spawn points are checked again before use: after a change of spawn radius, world border or world spawn, old points outside the new area are no longer used.
