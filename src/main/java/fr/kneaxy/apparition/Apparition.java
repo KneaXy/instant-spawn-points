@@ -577,19 +577,26 @@ public final class Apparition {
     /** Marks a point as used when a player really appears on it. */
     static void arrived(ServerPlayerEntity player) {
         if (world == null || player.field_70170_p != world) return;
+        // The closest one: with a small spawn radius, two points can be next to each other.
+        Spot reached = null;
+        double best = 2;
         for (Spot spot : spots) {
-            if (spot.pos != null
-                && Math.abs(player.func_226277_ct_() - spot.pos.func_177958_n() - .5) < 2
-                && Math.abs(player.func_226281_cx_() - spot.pos.func_177952_p() - .5) < 2
-                && Math.abs(player.func_226278_cu_() - spot.pos.func_177956_o()) < 4) {
-                spots.remove(spot);
-                old.add(new Old(spot));
-                if (unread) used.add(spot.c);
-                save();
-                LOG.info("[Instant Spawn Points] Spawn point used, preparing the next one");
-                return;
-            }
+            if (spot.pos == null) continue;
+            // The game moves a player up when something is in the way, so being higher is accepted.
+            if (player.func_226278_cu_() <= spot.pos.func_177956_o() - 4) continue;
+            double distance = Math.max(
+                Math.abs(player.func_226277_ct_() - spot.pos.func_177958_n() - .5),
+                Math.abs(player.func_226281_cx_() - spot.pos.func_177952_p() - .5));
+            if (distance >= best) continue;
+            best = distance;
+            reached = spot;
         }
+        if (reached == null) return;
+        spots.remove(reached);
+        old.add(new Old(reached));
+        if (unread) used.add(reached.c);
+        save();
+        LOG.info("[Instant Spawn Points] Spawn point used, preparing the next one");
     }
 
     @SubscribeEvent
