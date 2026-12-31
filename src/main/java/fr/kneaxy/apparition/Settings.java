@@ -14,6 +14,7 @@ final class Settings {
     static int latePercent;
     static boolean fixLogin = true;
     static int loginGap = 500;
+    static int respawnWait = 15000;
     private static long read = -1;
 
     private Settings() {}
@@ -34,6 +35,8 @@ final class Settings {
             "Fixes a Forge bug that sometimes disconnects a player who is joining a busy server.");
         loginGap = config.getInt("loginGap", "connection", 500, 0, 5000,
             "When several players join together, the next one waits until the previous one is in the game, but never longer than this, in milliseconds. 0 = no queue. Raise it if players are still disconnected on a slow server.");
+        respawnWait = config.getInt("respawnWait", "respawn", 15000, 0, 60000,
+            "When too many players die together, they stay on the death screen until a point is ready, but never longer than this, in milliseconds. 0 = no queue.");
         if (config.hasChanged()) config.save();
         read = file.lastModified();
     }

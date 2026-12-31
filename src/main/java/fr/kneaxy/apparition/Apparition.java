@@ -50,7 +50,7 @@ import org.apache.logging.log4j.Logger;
  * <p>A few points get a good center first, then all the others, because a center alone already avoids most of the wait. Once a point is
  * finished, only its center stays loaded: the rest is on the disk, already generated.
  */
-@Mod(modid = "kneaxyapparition", name = "Instant Spawn Points", version = "1.3.0", acceptableRemoteVersions = "*",
+@Mod(modid = "kneaxyapparition", name = "Instant Spawn Points", version = "1.3.1", acceptableRemoteVersions = "*",
     acceptedMinecraftVersions = "[1.12.2]")
 public final class Apparition {
     static final Logger LOG = LogManager.getLogger("Instant Spawn Points");
@@ -66,6 +66,15 @@ public final class Apparition {
 
     /** Ticks before the points that are not needed any more are unloaded. Their place is remembered. */
     static int parkAfter = 6000;
+
+    /** Chunks a point needs before a waiting player can use it. With 5 x 5, players appeared sooner but waited 10 s for the terrain. */
+    static final int ENOUGH = Math.max(9, Integer.getInteger("kneaxyapparition.assez", 49));
+
+    /** Milliseconds per tick used to prepare points while players are waiting on the death screen. 50 was too slow for the last ones in RLCraft, 300 was not better. */
+    static final int SHARE = Math.max(1, Integer.getInteger("kneaxyapparition.effort", 150));
+
+    /** No valid place was found for a while: nobody has to wait for one. */
+    static boolean noPlace;
 
     public static final class Spot {
         final ChunkPos c;
@@ -182,6 +191,8 @@ public final class Apparition {
         old.clear();
         parked.clear();
         building = null;
+        Respawn.line.clear();
+        noPlace = false;
         fails = pause = surplus = 0;
         credit = 0;
         lastWork = System.nanoTime();
@@ -284,6 +295,7 @@ public final class Apparition {
         boolean changed = false;
         String now = fuzz() + " " + world.func_175694_M();
         if (!now.equals(area)) pause = 0;
+        if (pause == 0) noPlace = false;
         area = now;
         for (Spot spot : new ArrayList<>(spots)) {
             if (spot.pos == null ? allowed(spot.x, spot.z) : allowed(spot.pos.func_177958_n(), spot.pos.func_177952_p())) continue;
@@ -436,7 +448,14 @@ public final class Apparition {
             }
         } else {
             returning();
-            if (ON && hooked) work();
+            Respawn.serve();
+            if (!ON || !hooked) return;
+            if (Respawn.line.isEmpty()) {
+                work();
+            } else {
+                hurry();
+                Respawn.serve();
+            }
         }
     }
 
@@ -502,31 +521,63 @@ public final class Apparition {
             if (!late) for (Spot candidate : spots) if (!candidate.ready && spot == null) spot = candidate;
             if (spot == null) return;
         }
-        if (spot == null) {
-            while (spot == null && !parked.isEmpty()) {
-                Spot saved = parked.remove(0);
-                if (!allowed(saved.x, saved.z) || close(saved.c)) continue;
-                // Already on the disk: only the center has to be loaded again.
-                spot = new Spot(saved.x, saved.z, saved.done >= Settings.radius() ? KEEP : Settings.radius());
-                spot.done = saved.done;
-                spot.known = true;
-            }
-            if (spot == null) {
-                BlockPos column = pick();
-                if (column == null) {
-                    pause = 1200;
-                    return;
-                }
-                spot = new Spot(column.func_177958_n(), column.func_177952_p(), Settings.radius());
-            }
-            spots.add(spot);
-        }
+        if (spot == null) spot = create();
+        if (spot == null) return;
         double before = spent();
         do {
             step(spot);
         } while (empty && !spot.todo.isEmpty() && spots.contains(spot) && spent() < limit);
         if (late) credit -= spent() - before;
         else pause = Math.max(pause, (int) Math.ceil((spent() - 50) / 25));
+    }
+
+    /** Starts a new point, from a remembered place if there is one. */
+    private static Spot create() {
+        Spot spot = null;
+        while (spot == null && !parked.isEmpty()) {
+            Spot saved = parked.remove(0);
+            if (!allowed(saved.x, saved.z) || close(saved.c)) continue;
+            // Already on the disk: only the center has to be loaded again.
+            spot = new Spot(saved.x, saved.z, saved.done >= Settings.radius() ? KEEP : Settings.radius());
+            spot.done = saved.done;
+            spot.known = true;
+        }
+        if (spot == null) {
+            BlockPos column = pick();
+            if (column == null) {
+                pause = 1200;
+                noPlace = true;
+                return null;
+            }
+            spot = new Spot(column.func_177958_n(), column.func_177952_p(), Settings.radius());
+        }
+        spots.add(spot);
+        return spot;
+    }
+
+    /** Enough terrain for a player to appear here now. */
+    private static boolean good(Spot spot) {
+        return spot.pos != null && !spot.reserved() && (spot.ready || spot.held.size() >= ENOUGH) && loaded(spot.c);
+    }
+
+    static boolean good() {
+        for (Spot spot : spots) if (good(spot)) return true;
+        return false;
+    }
+
+    /** Players are waiting: finishes one point at a time, even on a late server. The closest to the end comes first. */
+    static void hurry() {
+        long start = System.nanoTime();
+        do {
+            Spot best = null;
+            for (Spot spot : spots) {
+                if (spot.ready || spot.reserved() || good(spot)) continue;
+                if (best == null || spot.held.size() > best.held.size()) best = spot;
+            }
+            if (best == null) best = create();
+            if (best == null) return;
+            step(best);
+        } while (!good() && !noPlace && System.nanoTime() - start < SHARE * 1_000_000L);
     }
 
     private static void step(Spot spot) {
@@ -545,6 +596,7 @@ public final class Apparition {
                 if (++fails >= 60) {
                     fails = 0;
                     pause = 6000;
+                    noPlace = true;
                     LOG.warn("No valid spot after 60 tries, pausing for 5 minutes");
                 }
                 return;

@@ -30,6 +30,10 @@ import org.objectweb.asm.tree.VarInsnNode;
  * And adds this at the start of NetHandlerLoginServer.tryAcceptPlayer, called every tick for a player ready to join:
  *
  * <pre>if (!Login.turn(networkManager)) return;</pre>
+ *
+ * And this in NetHandlerPlayServer.processClientStatus, once it runs on the server thread:
+ *
+ * <pre>if (Respawn.hold(this, packet)) return;</pre>
  */
 public final class Transformer implements IClassTransformer {
     private static final String POS = "net/minecraft/util/math/BlockPos";
@@ -44,6 +48,37 @@ public final class Transformer implements IClassTransformer {
             if (code instanceof MethodInsnNode && ((MethodInsnNode) code).owner.equals(owner)) return true;
         }
         return false;
+    }
+
+    private static byte[] respawn(byte[] data) {
+        ClassNode node = new ClassNode();
+        new ClassReader(data).accept(node, 0);
+        String packet = "Lnet/minecraft/network/play/client/CPacketClientStatus;";
+        for (MethodNode method : node.methods) {
+            if (!method.name.equals("func_147342_a") || !method.desc.equals("(" + packet + ")V")) continue;
+            if (done(method, "fr/kneaxy/apparition/Respawn")) return data;
+            for (org.objectweb.asm.tree.AbstractInsnNode found = method.instructions.getFirst(); found != null; found = found.getNext()) {
+                // The game first moves the request to the server thread. A frame before that means another mod changed the start.
+                if (found instanceof FrameNode) break;
+                if (!(found instanceof MethodInsnNode) || !((MethodInsnNode) found).owner.equals("net/minecraft/network/PacketThreadUtil")) continue;
+                LabelNode vanilla = new LabelNode(new Label());
+                InsnList code = new InsnList();
+                code.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                code.add(new VarInsnNode(Opcodes.ALOAD, 1));
+                code.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "fr/kneaxy/apparition/Respawn", "hold", "(L" + node.name + ";" + packet + ")Z", false));
+                code.add(new JumpInsnNode(Opcodes.IFEQ, vanilla));
+                code.add(new InsnNode(Opcodes.RETURN));
+                code.add(vanilla);
+                code.add(new FrameNode(Opcodes.F_SAME, 0, null, 0, null));
+                method.instructions.insert(found, code);
+                ClassWriter writer = new ClassWriter(ClassWriter.COMPUTE_MAXS);
+                node.accept(writer);
+                LogManager.getLogger("Instant Spawn Points").info("Respawn queue added");
+                return writer.toByteArray();
+            }
+        }
+        LogManager.getLogger("Instant Spawn Points").warn("Respawn queue not added: players who die together will not wait for a point");
+        return data;
     }
 
     private static byte[] queue(byte[] data) {
@@ -118,6 +153,7 @@ public final class Transformer implements IClassTransformer {
     private static byte[] change(String transformedName, byte[] data) {
         if (data != null && DISPATCHER.replace('/', '.').equals(transformedName)) return login(data);
         if (data != null && "net.minecraft.server.network.NetHandlerLoginServer".equals(transformedName)) return queue(data);
+        if (data != null && "net.minecraft.network.NetHandlerPlayServer".equals(transformedName)) return respawn(data);
         if (data == null || !"net.minecraft.world.WorldProvider".equals(transformedName)) return data;
         ClassNode node = new ClassNode();
         new ClassReader(data).accept(node, 0);

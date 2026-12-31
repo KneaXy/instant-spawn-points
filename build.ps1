@@ -4,7 +4,7 @@ param([string]$Install = "$env:APPDATA\.minecraft")
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 
-$version = '1.3.0'
+$version = '1.3.1'
 $libraries = "$Install\libraries"
 $game = "$Install\versions\1.12.2\1.12.2.jar"
 $forge = "$libraries\net\minecraftforge\forge\1.12.2-14.23.5.2860\forge-1.12.2-14.23.5.2860.jar"

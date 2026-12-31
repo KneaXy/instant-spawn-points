@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.1
+
+- New: when many players die together and no point is ready, each one waits on the death screen until a point is prepared, then appears with the terrain already there. First come, first served. Clicking again does not change the order.
+- This wait is 15 seconds at most by default. Change it with `respawnWait`, or use 0 to turn it off.
+- Players with a bed, or with a point already prepared, do not wait.
+- While players are waiting, the server works harder to prepare points, so its TPS can drop more during that time.
+
 ## 1.3.0
 
 - Now available for Minecraft 1.12.2, on Forge.
