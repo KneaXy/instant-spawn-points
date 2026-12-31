@@ -1,2 +1,2 @@
-Manifest-Version: 1.0
-MixinConfigs: kneaxyapparition.mixins.json
+FMLCorePlugin: fr.kneaxy.apparition.core.Plugin
+FMLCorePluginContainsFMLMod: true

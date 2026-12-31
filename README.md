@@ -6,65 +6,63 @@
 
 When a new player joins, or when someone dies without a bed, Minecraft looks for a random safe spot and generates the terrain around it while the player waits. With a large spawn radius or heavy world generation mods, this can take several seconds.
 
-This mod does the work in advance. It keeps **safe spawn points** ready, with the terrain around them already generated. When one is used, the next one is prepared in the background. The number of points **adapts to the players online and to your processor**.
+This mod does the work in advance. It keeps **safe spawn points** ready, with the terrain around them already generated. When one is used, the next one is prepared in the background. The number of points **adapts to the players online**.
 
 ## Features
 - Almost instant spawn search for new players and for respawns without a bed
 - Follows the `spawnRadius` game rule and the world border
 - Avoids oceans, rivers, water and blocked spots
-- Beds and respawn anchors keep working as usual
+- Beds keep working as usual
 - Returning players stay where they logged out
 - Prepared points are kept after a server restart
 - If no point is ready, the vanilla search is used
 
-## When is it useful?
-The larger your `spawnRadius` and the heavier your world generation, the bigger the difference. With the default radius of 10 blocks, the gain is small.
-
-In our tests on a heavily modded pack with a 2,500-block radius, the spawn search went from 3.3-7.8 seconds to 0.1 second or less. This only covers the spawn search, not the full login time. Results depend on your hardware and mods.
-
 ## Installation
 
-This branch is for Minecraft 1.16.5. For 1.20.1, see the [`1.20.1` branch](https://github.com/KneaXy/instant-spawn-points/tree/1.20.1).
+This branch is for Minecraft 1.12.2. For 1.16.5, see the [`main` branch](https://github.com/KneaXy/instant-spawn-points/tree/main). For 1.20.1, see the [`1.20.1` branch](https://github.com/KneaXy/instant-spawn-points/tree/1.20.1).
 
-- Minecraft **1.16.5** with Forge **36.2.42**
+- Minecraft **1.12.2** with Forge **14.23.5.2860**
 - Put the file in the `mods` folder of your **dedicated server**. Players do not need it.
 - It does nothing in single player.
 
-## Settings
-Server operators can type `/spawnpoints` in game. It shows a chart with the number of points kept for each number of players and threads, and buttons to change the rule. Changes are used right away.
+## How it works
+Minecraft 1.12.2 generates terrain on the main server thread, so the mod prepares it little by little.
 
-<img src="chart.png" alt="Chart shown by the /spawnpoints command" width="600">
+- By default, it aims for 2 points, plus 1 more for every 2 players online, up to 8. A point can be used before all its terrain is ready.
+- In Minecraft 1.12.2, `spawnRadius` is the full width of the area: with 20000, players appear up to 10,000 blocks away. The mod follows this.
+- Settings are in `config/instant-spawn-points.cfg`. There is no `/spawnpoints` command.
+- It also avoids a Forge bug that can disconnect players joining a busy server ("Can't serialize unregistered packet"). You can turn this off with `fixLogin`.
+- When several players join at the same instant, they enter one after another. The next player waits until the previous one is in the game, but never more than half a second. A player joining alone does not wait. If players are still disconnected on a slow server, raise `loginGap`.
 
-By default, the mod keeps 1 point, plus 1 more for every 10 players online **and** 3 processor threads, up to 5:
+In our tests on a desktop PC, with the mods from RLCraft and 10 simulated players, this is the usual wait between asking to respawn and receiving the terrain right around the player:
 
-| Players online | Threads | Points |
+| Situation | Without | With |
 |---|---|---|
-| 3 | 1 | 1 |
-| 7 | 2 | 1 |
-| 10 | 3 | 2 |
-| 20 | 6 | 3 |
+| Players die one after another | 2.4 to 3.9 s | about 0.5 s |
+| Everybody dies at once | about 16 s | 12 to 13 s |
 
-You can also edit `config/instant-spawn-points.toml`. No restart is needed.
+**Know the limits:** if everybody dies at the same moment on a heavy modpack, points run out and the gain is small or none. While points are being prepared, a server that is already struggling can lose some TPS.
 
-The Java arguments from version 1.1.0 still work and replace the matching setting: `-Dkneaxyapparition.points=2`, `-Dkneaxyapparition.rayon=8` and `-Dkneaxyapparition.actif=false`. Points go from 0 to 20 and the radius from 0 to 16.
 
 ## Good to know
-- Each point keeps 17 x 17 chunks loaded without ticking them, so the server uses a bit more memory.
-- If many players die within a few seconds, points can run out and the vanilla search takes over. Before a big opening, raise "points at least".
-- When players leave, extra points are kept for 5 minutes, then unloaded. Their location is remembered for later.
+- If many players die within a few seconds, points can run out and the vanilla search takes over.
 - It is not used in Adventure mode or in worlds without a sky.
 
 ## Building
 
-The project does not use Gradle. On Windows, with PowerShell 7, a JDK (9 to 25) and Forge 1.16.5-36.2.42 already installed and started once:
+The project does not use Gradle. On Windows, you need PowerShell 7, a JDK (21 to 25), and Minecraft 1.12.2 started once with Forge 14.23.5.2860:
 
 ```powershell
 ./build.ps1
 ```
 
-If your game is not in the default CurseForge folder, add `-Libraries "path\to\libraries"`. The file is created in `build`.
+If your game is not in the default Minecraft folder, add `-Install "path\to\folder"`. The file is created in `build`.
 
-The code uses SRG names such as `func_75069_d`, because it is compiled directly against the installed game.
+The code uses the names Minecraft has while it runs with Forge, such as `func_147326_c`. `tools/Remap.java` prepares a copy of the game with these names, for compiling only. Never share that copy.
+
+- `Apparition.java`: the spawn points
+- `Login.java`: the login fix and the queue
+- `core/Transformer.java`: the small changes made to Minecraft and Forge
 
 ## Reporting a bug
 
