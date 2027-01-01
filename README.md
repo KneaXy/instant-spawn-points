@@ -24,7 +24,7 @@ In our tests on a heavily modded pack with a 2,500-block radius, the spawn searc
 
 ## Installation
 
-This branch is for Minecraft 1.16.5. For 1.20.1, see the [`1.20.1` branch](https://github.com/KneaXy/instant-spawn-points/tree/1.20.1).
+This branch is for Minecraft 1.16.5. Other versions: [`1.12.2`](https://github.com/KneaXy/instant-spawn-points/tree/1.12.2), [`1.20.1`](https://github.com/KneaXy/instant-spawn-points/tree/1.20.1) and [`1.21.1`](https://github.com/KneaXy/instant-spawn-points/tree/1.21.1).
 
 - Minecraft **1.16.5** with Forge **36.2.42**
 - Put the file in the `mods` folder of your **dedicated server**. Players do not need it.
