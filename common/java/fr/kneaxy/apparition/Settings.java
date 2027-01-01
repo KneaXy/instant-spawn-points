@@ -51,6 +51,10 @@ final class Settings {
     static final Entry CHUNK_RADIUS = add("chunkRadius", 8, 1, 16, "chunks prepared around each point",
         "Radius prepared around each point, in chunks. 8 means 17 x 17 chunks. Used for new points only.");
 
+    static final Entry QUEUE_WAIT = add("queueWait", 15, 0, 60, "seconds in the queue at most (0 = no queue)",
+        "When no point is ready, new players wait on the loading screen and dead players on the death screen,\n"
+            + "first come, first served, until a point is ready. Never longer than this, in seconds. 0 = no queue.");
+
     private static final String HEADER =
         "# Instant Spawn Points: how many spawn points are kept ready.\n"
             + "# Easier in game: /spawnpoints shows this rule as a chart, with buttons to change it.\n"
@@ -212,6 +216,11 @@ final class Settings {
 
     static int radius() {
         return FIXED_RADIUS != null ? FIXED_RADIUS : CHUNK_RADIUS.value;
+    }
+
+    /** The number of points is never above this, even when many players are waiting. */
+    static int most() {
+        return FIXED_POINTS != null ? FIXED_POINTS : MAX_POINTS.value;
     }
 
     static int points(int players, int threads) {

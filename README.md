@@ -15,7 +15,7 @@ This mod does the work in advance. It keeps **safe spawn points** ready, with th
 - Beds and respawn anchors keep working as usual
 - Returning players stay where they logged out
 - Prepared points are kept after a server restart
-- If no point is ready, the vanilla search is used
+- If no point is ready, players wait in line instead of freezing the server
 
 ## When is it useful?
 The larger your `spawnRadius` and the heavier your world generation, the bigger the difference. With the default radius of 10 blocks, the gain is small.
@@ -47,9 +47,26 @@ You can also edit `config/instant-spawn-points.toml`. No restart is needed.
 
 The Java arguments from version 1.1.0 still work and replace the matching setting: `-Dkneaxyapparition.points=2`, `-Dkneaxyapparition.rayon=8` and `-Dkneaxyapparition.actif=false`. Points go from 0 to 20 and the radius from 0 to 16.
 
+## Waiting queue (1.20.1)
+When many players join or die together, there may not be enough points for everybody. Instead of freezing the server with several vanilla searches, each player waits until a point is ready: on the loading screen when joining, on the death screen when dead. First come, first served.
+
+- The wait is 15 seconds at most by default, then the vanilla search is used. Change it with `queueWait` in the config file (0 to 60 seconds), or use 0 to turn the queue off.
+- Players with a bed and returning players do not wait.
+- The queue is not used when `spawnRadius` is below 128.
+
+In our tests with 8 simulated players, a 2,000-block radius and 6 processor threads (a few runs, longest time seen):
+
+| Everybody joins, then everybody dies | Version 1.2.2 | Version 1.4.0 |
+|---|---|---|
+| Wait to respawn, Forge | 16.3 s | 9.4 s |
+| Wait to respawn, Fabric | 14.1 s | 9.1 s |
+| Longest server freeze, Forge | 16.8 s | 1.1 s |
+| Longest server freeze, Fabric | 14.6 s | 3.5 s, usually below 1 s |
+
+**Know the limits:** the terrain further away can still take 10 to 20 seconds to arrive. On a very slow server, the vanilla search used after the longest wait can still freeze the server for a long time: raise `queueWait` to avoid it.
 ## Good to know
 - Each point keeps 17 x 17 chunks loaded without ticking them, so the server uses a bit more memory.
-- If many players die within a few seconds, points can run out and the vanilla search takes over. Before a big opening, raise "points at least".
+- Before a big opening, raise "points at least" so that fewer players have to wait.
 - When players leave, extra points are kept for 5 minutes, then unloaded. Their location is remembered for later.
 - It is not used in Adventure mode or in worlds without a sky.
 

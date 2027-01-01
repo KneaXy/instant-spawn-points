@@ -15,6 +15,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
+import java.util.UUID;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -45,6 +46,8 @@ public final class Apparition {
 
     /** Ticks without a single new chunk before a point is given up: 10 minutes, to be patient with slow modpacks. */
     static final int STUCK = 12000;
+    /** Chunks a spot needs before a waiting player can use it: 9 = 3 x 3. */
+    static final int NEAR = 9;
     /** One key per spot, so releasing a spot never unloads chunks shared with another one. */
     static final TicketType<Spot> TICKET =
         TicketType.create("kneaxy_apparition", Comparator.comparingInt(spot -> spot.id));
@@ -71,7 +74,16 @@ public final class Apparition {
         boolean saved;
         /** Ticks since the last chunk was loaded. */
         int idle;
+        /** The player this spot is kept for, between the end of the wait and the moment this player appears. */
+        UUID owner;
+        /** Its center passes before the terrain of the players, because somebody is waiting for it. */
+        boolean first;
+        long until;
         final long t = System.nanoTime();
+
+        boolean reserved() {
+            return owner != null && System.nanoTime() - until < 0;
+        }
 
         Spot(BlockPos column) {
             ChunkPos center = new ChunkPos(column);
@@ -123,6 +135,8 @@ public final class Apparition {
     static int knownRadius;
     /** Ticks to wait before trying again. */
     static int pause;
+    /** No valid place was found for a while: nobody has to wait for one. */
+    static boolean noPlace;
 
     /** The server already started here, to notice when another one starts. */
     private static MinecraftServer known;
@@ -215,6 +229,8 @@ public final class Apparition {
         old.clear();
         parked.clear();
         fails = series = pause = extra = 0;
+        noPlace = false;
+        Line.clear();
         world = null;
         if (!server.isDedicatedServer()) return; // dedicated servers only
         world = server.getLevel(ServerLevel.OVERWORLD);
@@ -231,23 +247,26 @@ public final class Apparition {
         if (known != server) return;
         save();
         known = null;
+        Line.clear();
         world = null;
         spots.clear();
         old.clear();
         parked.clear();
     }
 
-    /** Stops keeping one spot loaded, but remembers where it is. */
-    static void park() {
-        Spot spot = spots.get(spots.size() - 1);
+    /** Stops keeping one spot loaded, but remembers where it is. False if all of them are kept for somebody. */
+    static boolean park() {
+        Spot spot = null;
         for (Spot candidate : spots) {
-            if (!candidate.ready) spot = candidate;
+            if (!candidate.reserved() && (spot == null || spot.ready || !candidate.ready)) spot = candidate;
         }
+        if (spot == null) return false;
         release(spot);
         spots.remove(spot);
         if (spot.pos != null || spot.saved) parked.add(spot.c);
         save();
         LOG.info("[Instant Spawn Points] Fewer points needed, keeping {}", spots.size());
+        return true;
     }
 
     /** The vanilla random search is only used in worlds with a sky, and not in Adventure mode. */
@@ -323,6 +342,7 @@ public final class Apparition {
             knownRadius = radius;
             fails = series = pause = 0;
         }
+        if (pause == 0) noPlace = false;
         boolean changed = false;
         for (Spot spot : new ArrayList<>(spots)) {
             if (spot.pos == null || allowed(spot.pos.getX(), spot.pos.getZ())) continue;
@@ -396,7 +416,9 @@ public final class Apparition {
     static void release(Spot spot) {
         if (world != null) {
             for (ChunkPos chunk : spot.held) world.getChunkSource().removeRegionTicket(TICKET, chunk, 0, spot);
+            if (spot.first) world.getChunkSource().removeRegionTicket(TICKET, spot.c, FIRST, spot);
         }
+        spot.first = false;
         spot.held.clear();
     }
 
@@ -432,7 +454,12 @@ public final class Apparition {
             extra = 0;
         } else if (++extra >= KEEP_EXTRA) {
             extra = 0;
-            while (spots.size() > wanted) park();
+            while (spots.size() > wanted && park()) {}
+        }
+        Line.serve();
+        if (!Line.isEmpty()) {
+            hurry();
+            return;
         }
         if (pause > 0) {
             pause--;
@@ -455,6 +482,7 @@ public final class Apparition {
             if (!saved) column = pick();
             if (column == null) {
                 pause = 1200;
+                noPlace = true;
                 return;
             }
             if (close(new ChunkPos(column))) {
@@ -465,6 +493,63 @@ public final class Apparition {
             spot.saved = saved;
         }
 
+        // Go faster when nobody is online.
+        advance(spot, world.getServer().getPlayerCount() == 0 ? 16 : 3, Integer.MAX_VALUE);
+    }
+
+    /** Chunks around a player needed to appear: with these, the player lands on terrain that already exists. */
+    static boolean good(Spot spot) {
+        if (spot.pos == null || spot.reserved() || spot.held.size() < NEAR || !loaded(spot.c)) return false;
+        if (spot.ready) return true;
+        for (ChunkPos chunk : spot.wait) {
+            if (Math.max(Math.abs(chunk.x - spot.c.x), Math.abs(chunk.z - spot.c.z)) <= 1 && !loaded(chunk)) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Players are waiting: prepares several places at the same time, and only what is needed to appear there. The rest is
+     * done once the line is empty. The number of points still never goes above the setting.
+     */
+    static void hurry() {
+        int busy = 0;
+        int good = 0;
+        for (Spot spot : new ArrayList<>(spots)) {
+            if (spot.reserved()) continue;
+            if (!good(spot)) {
+                busy++;
+                rush(spot);
+            } else {
+                good++;
+            }
+        }
+        int together = Math.max(1, Math.min(4, Settings.threads() / 2));
+        while (!noPlace && busy < together && good + busy < Line.size() && spots.size() < Settings.most()) {
+            BlockPos column = unpark();
+            boolean saved = column != null;
+            for (int i = 0; i < 16 && (column == null || close(new ChunkPos(column))); i++) column = pick();
+            if (column == null || close(new ChunkPos(column))) return;
+            Spot spot = new Spot(column);
+            spot.saved = saved;
+            spots.add(spot);
+            rush(spot);
+            busy++;
+        }
+    }
+
+    /** The closer this ticket is to the one of a player, the sooner the game generates the chunk. */
+    static final int FIRST = 2;
+
+    private static void rush(Spot spot) {
+        if (!spot.first) {
+            spot.first = true;
+            world.getChunkSource().addRegionTicket(TICKET, spot.c, FIRST, spot);
+        }
+        advance(spot, NEAR, NEAR);
+    }
+
+    /** Does the next step of a spot, with at most max chunks at the same time and limit chunks in total. */
+    private static void advance(Spot spot, int max, int limit) {
         if (spot.wait.removeIf(Apparition::loaded) || spot.wait.isEmpty()) {
             spot.idle = 0;
         } else if (++spot.idle >= STUCK) {
@@ -492,6 +577,7 @@ public final class Apparition {
                     fails = 0;
                     series = Math.min(series + 1, 12);
                     pause = 6000 * series;
+                    noPlace = true;
                     LOG.warn("[Instant Spawn Points] No valid spot after 60 tries, pausing for {} minutes", 5 * series);
                 }
                 return;
@@ -500,9 +586,7 @@ public final class Apparition {
             save();
         }
 
-        // Go faster when nobody is online.
-        int max = world.getServer().getPlayerCount() == 0 ? 16 : 3;
-        while (spot.wait.size() < max && !spot.todo.isEmpty()) hold(spot.todo.remove(0), spot);
+        while (spot.wait.size() < max && spot.held.size() < limit && !spot.todo.isEmpty()) hold(spot.todo.remove(0), spot);
         if (spot.todo.isEmpty() && spot.wait.isEmpty()) {
             spot.ready = true;
             LOG.info(
@@ -527,10 +611,16 @@ public final class Apparition {
             player.moveTo(level.getSharedSpawnPos(), 0, 0);
             return true;
         }
-        // First pass: finished points only. Second pass: any point with a known position.
-        for (int pass = 0; pass < 2; pass++) {
+        UUID id = player.getUUID();
+        boolean returning = player.connection == null && Line.saved(id);
+        // The point kept for this player, then finished points, then good enough ones, then any known position.
+        for (int pass = 0; pass < 4; pass++) {
             for (Spot spot : new ArrayList<>(spots)) {
-                if (spot.pos == null || (pass == 0 && !spot.ready) || !loaded(spot.c)) continue;
+                if (spot.pos == null || !loaded(spot.c)) continue;
+                boolean own = spot.reserved() && id.equals(spot.owner);
+                // A returning player is moved away right after, so this does not take the point of anybody.
+                if (spot.reserved() && !own && !(returning && pass == 3)) continue;
+                if (pass == 0 && !own || pass == 1 && !spot.ready || pass == 2 && !good(spot)) continue;
                 if (!allowed(spot.pos.getX(), spot.pos.getZ()) || !free(level, spot.pos)) {
                     BlockPos other = find(level, spot);
                     if (other == null) {
@@ -550,7 +640,10 @@ public final class Apparition {
 
     /** Marks a point as used when a player really appears on it. */
     public static void arrived(ServerPlayer player) {
-        if (world == null || player.serverLevel() != world) return;
+        if (world == null) return;
+        // This player is somewhere now, on the point or elsewhere, for example on a bed.
+        for (Spot spot : spots) if (player.getUUID().equals(spot.owner)) spot.owner = null;
+        if (player.serverLevel() != world) return;
         // The closest one: with a small spawn radius, two points can be next to each other.
         Spot reached = null;
         double best = 2;

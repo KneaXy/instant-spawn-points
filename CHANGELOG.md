@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.0
+
+- New waiting queue: when no spawn point is ready, players wait on the loading or death screen, first come, first served, instead of freezing the server.
+- New setting: `queueWait` (15 seconds by default, 0 turns the queue off).
+- With `spawnRadius` below 128, the queue is not used.
+
 ## 1.2.2
 
 - Fixed two rare cases where the same spawn point could be given to several players: when two points were very close to each other, which needs a small spawn radius, and when the game moved the player up because something was in the way.

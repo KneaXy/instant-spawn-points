@@ -3,6 +3,6 @@
   "minVersion": "0.8",
   "package": "fr.kneaxy.apparition.mixin",
   "compatibilityLevel": "JAVA_17",
-  "mixins": ["CommandsMixin", "PlayerListMixin", "ServerLoopMixin", "ServerPlayerMixin", "SpawnAccess"],
+  "mixins": ["CommandsMixin", "GameMixin", "LoginMixin", "PlayerListMixin", "ServerLoopMixin", "ServerPlayerMixin", "SpawnAccess"],
   "injectors": {"defaultRequire": 1}
 }
